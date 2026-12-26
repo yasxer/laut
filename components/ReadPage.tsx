@@ -26,6 +26,11 @@ export default function ReadPage() {
 
 const TELL: Record<Exclude<Say["k"], "fix">, React.ReactNode> = {
   idle: "اضغط على الميكروفون وابدأ. اضغط على أي كلمة لتسمعها.",
+  opening: "لحظة، أفتح الميكروفون…",
+  tap: "اضغط على الميكروفون مرة أخرى لتكمل.",
+  dead: <>الميكروفون لا يستجيب. <b>اضغط عليه مرة أخرى.</b> إذا تكرر ذلك، أعد تحميل الصفحة.</>,
+  mute: "لا أسمع أي كلمة. اقرأ بصوت أعلى، وتأكد من الميكروفون.",
+  service: <>خدمة التعرّف على الصوت غير متاحة هنا. <b>افتح Laut في Google Chrome.</b></>,
   listen: "أستمع إليك، اقرأ…",
   paused: "توقفنا. اضغط على الميكروفون لتكمل.",
   good: "جيد، أكمل…",
@@ -35,7 +40,7 @@ const TELL: Record<Exclude<Say["k"], "fix">, React.ReactNode> = {
   unsupported: <>هذا المتصفح لا يدعم الاستماع. <b>افتح Laut في Google Chrome.</b></>,
   blocked: <>الميكروفون محظور. <b>اسمح به</b> من شريط العنوان، أو افتح Laut في Google Chrome.</>,
   nomic: "لم أجد الميكروفون. تأكد من أنه موصول.",
-  network: "خدمة الصوت لا تستجيب. تحقق من الإنترنت.",
+  network: "خدمة الصوت لا تستجيب. تحقق من الإنترنت، أو افتح Laut في Google Chrome.",
 };
 
 function Read({ first }: { first: Text }) {
@@ -78,7 +83,7 @@ function Read({ first }: { first: Text }) {
     await speak(text.lines.map((l) => l.de), undefined, setLine);
     setLine(-1);
   };
-  const say = (w: string) => { if (!v.on) { setLine(-1); speak(w, 0.75); } };
+  const say = (w: string, i?: number) => { if (v.on && i === v.waiting) reader.repeat(); else if (!v.on) { setLine(-1); speak(w, 0.75); } };
   const go = (t: Text) => { hush(); router.push(`/lesen/?t=${t.id}`); };
   const again = () => { reader.reset(); setLine(-1); scrollTo({ top: 0, behavior: "smooth" }); };
   const hard = () => { setText(reader.hardLines()); scrollTo({ top: 0, behavior: "smooth" }); };
@@ -117,7 +122,7 @@ function Read({ first }: { first: Text }) {
                 return (
                   <span key={n}>
                     {p.pre}
-                    {p.i >= 0 && <button type="button" tabIndex={-1} className={"w " + c} data-i={p.i} data-h={m?.s === "bad" ? m.h : undefined} onClick={() => say(p.word)}>{p.word}</button>}
+                    {p.i >= 0 && <button type="button" tabIndex={-1} className={"w " + c} data-i={p.i} data-h={m?.s === "bad" ? m.h : undefined} onClick={() => say(p.word, p.i)}>{p.word}</button>}
                     {p.post}{" "}
                   </span>
                 );
@@ -158,19 +163,24 @@ function Read({ first }: { first: Text }) {
 
       <div className="dock">
         <i style={{ width: `${(100 * v.at) / Math.max(1, reader.W.length)}%` }} />
-        <button className={"mic" + (v.on ? " on" : "")} onClick={() => reader.toggle()} disabled={v.closing} aria-label={v.on ? "إيقاف القراءة" : "بدء القراءة"}>
-          {v.on ? <Square size={22} fill="currentColor" aria-hidden /> : <Mic size={26} aria-hidden />}
+        <button className={"mic" + (v.on ? (v.open ? " on" : " busy") : "")} onClick={() => reader.toggle()} disabled={v.closing} aria-label={v.on ? "إيقاف القراءة" : "بدء القراءة"}>
+          {v.talking ? <Volume2 size={26} aria-hidden /> : v.on ? <Square size={22} fill="currentColor" aria-hidden /> : <Mic size={26} aria-hidden />}
         </button>
         <p role="status">
           {s.k === "fix" ? (
             <>
-              {s.heard ? <>قلت <s lang="de">{s.heard}</s>. </> : "تجاوزت كلمة. "}
-              {s.final ? "الصحيح، ثم أكمل: " : "أعد من: "}
+              {s.quiet ? null : s.heard ? <>قلت <s lang="de">{s.heard}</s>. </> : "تجاوزت كلمة. "}
+              {!s.turn ? "استمع: " : s.final ? "الصحيح، ثم أكمل: " : s.quiet ? "لم أسمعك. أعد: " : "دورك الآن، أعد: "}
               <span lang="de"><b>{s.right}</b>{s.rest}</span>
             </>
           ) : v.closing ? "لحظة…" : s.k === "idle" && !able ? TELL.unsupported : TELL[s.k]}
         </p>
-        {v.on && v.waiting >= 0 && <button className="btn line" onClick={() => reader.accept()}>قلتها صحيحة</button>}
+        {v.on && v.waiting >= 0 && (
+          <div className="row">
+            <button className="btn line" onClick={() => reader.accept()}>قلتها صحيحة</button>
+            <button className="btn line" onClick={() => reader.skip()}>تخطّي</button>
+          </div>
+        )}
       </div>
     </main>
   );

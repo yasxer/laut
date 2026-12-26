@@ -1,32 +1,35 @@
 "use client";
 /* Follows a reader through one text: microphone in, marks per word out. Framework-free; see useReader below. */
 import { apply, fault, judge, norm, toks, type Fault, type Fit, type Marks } from "./core";
-import { hush, speak } from "./speech";
+import { hush, prime, speak } from "./speech";
 import { getData, saveRun, update } from "./store";
 import type { Text } from "./texts";
 
 /* The browser's recogniser has no types in TypeScript's own library. */
-type Heard = { isFinal: boolean; length: number; [i: number]: { transcript: string } };
+type Heard = { isFinal: boolean; length: number; [i: number]: { transcript: string; confidence?: number } };
 type Rec = {
   lang: string; continuous: boolean; interimResults: boolean; maxAlternatives: number;
   onresult: ((e: { results: ArrayLike<Heard> }) => void) | null;
   onerror: ((e: { error: string }) => void) | null;
   onend: (() => void) | null;
+  onstart: (() => void) | null;
+  onspeechstart: (() => void) | null;
   start(): void; stop(): void; abort(): void;
 };
 const recogniser = (): (new () => Rec) | undefined => {
   const w = window as unknown as Record<string, new () => Rec>;
   return w.SpeechRecognition || w.webkitSpeechRecognition;
 };
+const ANDROID = typeof navigator !== "undefined" && /android/i.test(navigator.userAgent);
 export const canListen = () => typeof window !== "undefined" && !!recogniser();
 
 export type Piece = { pre: string; word: string; post: string; i: number }; // i = -1: punctuation only
 export type Say =
-  | { k: "idle" | "listen" | "paused" | "good" | "go" | "sorry" | "unsupported" | "blocked" | "nomic" | "network" | "done" }
-  | { k: "fix"; heard?: string; right: string; rest: string; final: boolean };
+  | { k: "idle" | "opening" | "listen" | "paused" | "good" | "go" | "sorry" | "unsupported" | "blocked" | "nomic" | "network" | "service" | "dead" | "tap" | "mute" | "done" }
+  | { k: "fix"; heard?: string; right: string; rest: string; final: boolean; turn: boolean; quiet?: boolean };
 export type Miss = { i: number; w: string; heard?: string; s: "bad" | "skip" | "fixed" };
 export type Result = { acc: number; wpm: number; misses: Miss[]; before?: { acc: number; wpm: number }; whole: boolean };
-export type View = { marks: Marks; at: number; on: boolean; waiting: number; say: Say; result: Result | null; closing: boolean };
+export type View = { marks: Marks; at: number; on: boolean; waiting: number; say: Say; result: Result | null; closing: boolean; open: boolean; talking: boolean };
 
 export function split(text: Text): { lines: Piece[][]; words: string[]; raw: string[] } {
   const words: string[] = [], raw: string[] = [];
@@ -54,6 +57,7 @@ export class Reader {
   private pos = 0;
   private rec: Rec | null = null;
   private on = false;
+  private open = false; // the microphone really runs, as told by the browser
   private hold = false; // the page is talking, so it does not listen
   private ending = false;
   private seen = 0;
@@ -65,11 +69,20 @@ export class Reader {
   private waiting = -1;
   private tries: Record<number, number> = {};
   private gap = false;
+  private held = ""; // words too few to judge, kept until more come
+  private weak = 0;
+  private live = "";
+  private lost = 0; // times in a row the microphone gave nothing
+  private deaf = 0; // sessions in a row without one word
+  private since = 0; // last sign of life from the microphone
+  private spoke = 0; // when it noticed a voice, until words come
+  private watch?: ReturnType<typeof setInterval>;
+  private allowed = false;
   private probe: Probe | null = null;
   private faultKey = "";
   private faultT?: ReturnType<typeof setTimeout>;
   private endT?: ReturnType<typeof setTimeout>;
-  private view: View = { marks: [], at: 0, on: false, waiting: -1, say: { k: "idle" }, result: null, closing: false };
+  private view: View = { marks: [], at: 0, on: false, waiting: -1, say: { k: "idle" }, result: null, closing: false, open: false, talking: false };
   private subs = new Set<() => void>();
 
   constructor(readonly text: Text) {
@@ -85,7 +98,7 @@ export class Reader {
   };
   get = () => this.view;
   private show(v: Partial<View>) {
-    this.view = { ...this.view, on: this.on, waiting: this.waiting, closing: this.ending, ...v };
+    this.view = { ...this.view, on: this.on, waiting: this.waiting, closing: this.ending, open: this.open, talking: this.hold, ...v };
     this.subs.forEach((f) => f());
   }
 
@@ -104,14 +117,18 @@ export class Reader {
   start() {
     if (!recogniser()) return this.show({ say: { k: "unsupported" } });
     hush();
+    prime();
     if (this.pos >= this.W.length || this.view.result) this.reset();
     if (this.t0 && this.away) this.paused += Date.now() - this.away;
     this.away = 0;
     this.on = true;
     this.ending = this.hold = this.gap = false;
     this.probe = null;
-    this.fails = 0;
-    this.show({ say: { k: "listen" } });
+    this.fails = this.lost = this.weak = this.deaf = 0;
+    this.held = "";
+    this.show({ say: { k: "opening" } });
+    // While the browser is still asking for permission, a silent microphone is no fault.
+    navigator.permissions?.query({ name: "microphone" as PermissionName }).then((p) => { this.allowed = p.state === "granted"; }, () => {});
     this.listen();
   }
   /* Ends the reading and shows the result. */
@@ -131,7 +148,7 @@ export class Reader {
     hush();
     const r = this.rec;
     this.rec = null;
-    this.on = this.hold = this.ending = false;
+    this.on = this.hold = this.ending = this.open = false;
     try { r?.abort(); } catch { /* already closed */ }
     this.show({});
   }
@@ -143,6 +160,7 @@ export class Reader {
     this.show({ marks: this.S, at: this.pos, say: { k: "paused" } });
   }
   private quiet() {
+    clearInterval(this.watch);
     clearTimeout(this.endT);
     clearTimeout(this.faultT);
     this.faultKey = "";
@@ -153,39 +171,63 @@ export class Reader {
   private listen() {
     const r = (this.rec = new (recogniser()!)());
     this.seen = 0;
+    this.live = "";
+    this.open = false;
+    this.spoke = 0;
+    this.since = Date.now();
+    clearInterval(this.watch);
+    this.watch = setInterval(() => this.check(r), 400);
+    if (++this.deaf > 3 && this.view.say.k !== "fix") this.show({ say: { k: "mute" } });
     r.lang = "de-DE";
-    r.continuous = true;
+    r.continuous = !ANDROID; // there, one long session repeats every word it has already given
     r.interimResults = true;
     r.maxAlternatives = 4;
+    r.onstart = () => {
+      if (r !== this.rec) return;
+      this.open = this.allowed = true;
+      this.since = Date.now();
+      const s = this.view.say;
+      this.show(s.k === "fix" ? { say: { ...s, turn: true } } : s.k === "opening" ? { say: { k: "listen" } } : {});
+    };
+    r.onspeechstart = () => { if (!this.spoke) this.spoke = Date.now(); };
     r.onresult = (e) => {
       if (r !== this.rec || this.hold) return;
       const now = Date.now();
+      this.since = now;
+      this.spoke = this.lost = this.deaf = 0;
+      if (this.view.say.k === "mute") this.show({ say: { k: "listen" } });
       if (!this.t0) this.t0 = now - 500;
       this.t1 = now;
       this.fails = 0;
       let live = "";
       for (let i = this.seen; i < e.results.length; i++) {
         const x = e.results[i];
-        if (x.isFinal) {
+        if (x.isFinal && !(ANDROID && x[0].confidence === 0)) {
           this.seen = i + 1;
           this.commit(Array.from(x, (a) => a.transcript));
         } else live += " " + x[0].transcript;
         if (this.hold) return;
       }
+      this.live = live;
       this.guess(live);
     };
     r.onerror = (e) => {
       if (r !== this.rec) return;
-      if (["not-allowed", "service-not-allowed", "audio-capture"].includes(e.error)) {
-        this.on = false;
-        this.show({ say: { k: e.error === "audio-capture" ? "nomic" : "blocked" } });
-      } else if (e.error === "network" && ++this.fails > 3) {
-        this.on = false;
-        this.show({ say: { k: "network" } });
-      }
+      if (e.error === "not-allowed" && this.allowed) this.halt("tap"); // allowed before: this browser wants a new tap
+      else if (e.error === "not-allowed") this.halt("blocked");
+      else if (e.error === "audio-capture") this.halt("nomic");
+      else if (e.error === "service-not-allowed" || e.error === "language-not-supported") this.halt("service");
+      else if (e.error === "network" && ++this.fails > 3) this.halt("network");
     };
     r.onend = () => {
       if (r !== this.rec || this.hold) return;
+      this.open = false;
+      const live = this.live.trim();
+      this.live = "";
+      if (live) { // closed without its final version
+        this.commit([live]);
+        if (this.hold) return;
+      }
       if (this.probe) {
         const p = this.probe;
         clearTimeout(p.t);
@@ -193,20 +235,54 @@ export class Reader {
         this.stopAt(p.f, p.r, p.m);
       } else if (this.on && !this.ending) {
         this.gap = true;
-        setTimeout(() => { if (r === this.rec && this.on && !this.ending && !this.hold) this.listen(); }, this.fails ? 800 : 60);
+        // Closing at once again and again is a microphone that does not work, not a silent reader.
+        if (Date.now() - this.since < 700 && !this.fails && ++this.lost > 5) return this.halt("dead");
+        setTimeout(() => { if (r === this.rec && this.on && !this.ending && !this.hold) this.listen(); }, this.fails ? 800 : this.lost > 1 ? 300 : 60);
       } else this.finish();
     };
     try {
       r.start();
     } catch {
-      this.on = false;
-      this.finish();
+      // The last session is still closing: try again in a moment.
+      if (++this.lost > 5) return this.halt("dead");
+      setTimeout(() => { if (r === this.rec && this.on && !this.hold) this.listen(); }, 350);
     }
+  }
+  /* Chrome sometimes opens the microphone and then never answers. This notices and opens it again. */
+  private check(r: Rec) {
+    if (r !== this.rec || !this.on || this.hold || this.ending || this.probe) return;
+    const now = Date.now(), idle = now - this.since, s = this.view.say;
+    if (!this.open) {
+      if (this.allowed && idle > 2500) this.reopen(r);
+    } else if (this.spoke && now - this.spoke > 3500) this.reopen(r, true);
+    else if (idle > (this.deaf ? 5500 : 9000)) this.reopen(r, true); // sooner while no word has come yet
+    else if (idle > 4500 && s.k === "fix" && this.waiting >= 0 && !s.quiet) this.show({ say: { ...s, quiet: true } });
+  }
+  private reopen(r: Rec, silent = false) {
+    clearInterval(this.watch);
+    if (!silent && ++this.lost > 4) return this.halt("dead");
+    this.open = false;
+    this.gap = true;
+    let done = false;
+    const next = () => {
+      if (done) return;
+      done = true;
+      if (this.rec === r && this.on && !this.hold && !this.ending) this.listen();
+    };
+    r.onresult = r.onerror = r.onstart = r.onspeechstart = null;
+    r.onend = () => setTimeout(next, 100);
+    setTimeout(next, 700);
+    try { r.abort(); } catch { /* already closed */ }
+  }
+  /* The microphone cannot go on. The place in the text is kept. */
+  private halt(k: "tap" | "blocked" | "nomic" | "service" | "network" | "dead") {
+    this.pause();
+    this.show({ say: { k } });
   }
 
   /* What Chrome thinks so far. It still changes, so a mistake must hold still before it is doubted. */
   private guess(live: string) {
-    const j = judge([live], this.W, this.S, this.pos, this.gap);
+    const j = judge([this.held + " " + live], this.W, this.S, this.pos, this.gap);
     if (!j || j.weak) return this.show({ marks: this.S, at: this.pos });
     clearTimeout(this.endT);
     const N = apply(this.S, j.r, j.m, true);
@@ -230,13 +306,19 @@ export class Reader {
   }
   /* Final versions of a phrase. */
   private commit(alts: string[]) {
-    const best = judge(alts, this.W, this.S, this.pos, this.gap);
+    this.live = "";
+    const best = judge(alts.map((a) => this.held + " " + a), this.W, this.S, this.pos, this.gap);
     if (!best) return;
     if (this.probe) clearTimeout(this.probe.t);
     this.probe = null;
     clearTimeout(this.faultT);
     this.faultKey = "";
-    if (best.weak) return; // wait for more before judging
+    if (best.weak && ++this.weak < 3) { // wait for more before judging, but not for ever
+      this.held += " " + alts[0];
+      return;
+    }
+    this.held = "";
+    this.weak = 0;
     this.gap = false;
     const { stop } = getData().settings;
     if (stop) {
@@ -264,9 +346,8 @@ export class Reader {
   private async stopAt(f: Fault, r: Fit, m: number) {
     if (!this.on || this.hold || this.ending) return;
     this.quiet();
-    this.hold = true;
-    this.gap = false;
-    const began = Date.now(), old = this.rec!;
+    this.held = "";
+    this.weak = 0;
     // Words already read well past the mistake stay done, so only the wrong one must be repeated.
     this.S = apply(this.S, { ops: r.ops.filter((o) => o.k < f.k || o.s === "ok") }, m, false);
     for (const k of f.ks) this.S[k] = f.s === "bad" ? { s: "bad", h: f.h } : { s: "skip" };
@@ -274,13 +355,23 @@ export class Reader {
     this.pos = final ? f.k + 1 : f.k;
     this.waiting = final ? -1 : f.k;
     const ks = f.ks.slice(0, 4), right = ks.map((k) => this.raw[k]).join(" ");
-    // Said with the words after it, so the voice reads it as in the sentence and the retry has context.
+    // Shown with the words after it: a retry of several words is recognised better. Only the wrong one is said aloud,
+    // as the microphone is closed meanwhile.
     let rest = "";
     for (let k = ks[ks.length - 1], c = 0; c < 2 && k + 1 < this.W.length && !this.ends.has(k); c++) rest += " " + this.raw[++k];
-    this.show({ marks: this.S, at: this.pos, say: { k: "fix", heard: f.h, right, rest, final } });
+    await this.tell(right, { k: "fix", heard: f.h, right, rest, final, turn: false });
+  }
+  /* The page talks with the microphone closed, then listens again. */
+  private async tell(text: string, say: Say) {
+    const began = Date.now(), old = this.rec!;
+    this.quiet();
+    this.hold = true;
+    this.open = this.gap = false;
+    this.live = "";
+    this.show({ marks: this.S, at: this.pos, say });
     const closed = new Promise<void>((ok) => { old.onend = () => ok(); setTimeout(ok, 600); });
     try { old.abort(); } catch { /* already closed */ }
-    await Promise.all([speak(right + rest, 0.8), closed]);
+    await Promise.all([speak(text, 0.8), closed]);
     await new Promise((ok) => setTimeout(ok, 120));
     if (this.rec !== old) return;
     this.paused += Date.now() - began;
@@ -289,7 +380,26 @@ export class Reader {
     if (this.ending || this.pos >= this.W.length) {
       this.ending = true;
       this.finish();
-    } else if (this.on) this.listen();
+    } else if (this.on) {
+      this.show({});
+      this.listen();
+    }
+  }
+  /* Says the word being waited for once more. */
+  repeat() {
+    const s = this.view.say;
+    if (this.on && !this.hold && !this.ending && this.waiting >= 0 && s.k === "fix") this.tell(s.right, { ...s, turn: false, quiet: false });
+  }
+  /* Leaves the word as a mistake and goes on after it. */
+  skip() {
+    if (this.waiting < 0) return;
+    this.pos = this.waiting + 1;
+    while (this.S[this.pos]?.s === "skip") this.pos++;
+    this.waiting = -1;
+    this.gap = true;
+    this.show({ marks: this.S, at: this.pos, say: { k: "go" } });
+    if (this.hold) hush();
+    else if (this.pos >= this.W.length) this.stop();
   }
   private praise(st: Marks, at: number) {
     if (this.waiting < 0) return;
@@ -316,7 +426,8 @@ export class Reader {
 
   private finish() {
     const had = this.ending;
-    this.on = this.ending = false;
+    clearInterval(this.watch);
+    this.on = this.ending = this.open = this.hold = false;
     this.rec = null;
     this.waiting = -1;
     if (!had || !this.S.length) return this.show(had ? { say: { k: "idle" } } : {});

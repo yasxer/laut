@@ -33,7 +33,7 @@ const SAME=new Map<string,number[]>();
 export const rules={lenient:true,pairs:new Set<string>()};
 /* Rough German sound code: spellings that sound alike get the same code. */
 export function phon(w:string):string{
-  return w.replace(/äu/g,'eu').replace(/ai|ay|ey/g,'ei').replace(/ä/g,'e').replace(/ph|v/g,'f').replace(/th|dt/g,'t').replace(/tz/g,'z').replace(/ck/g,'k').replace(/ie/g,'i').replace(/y/g,'ü')
+  return w.replace(/äu/g,'eu').replace(/ai|ay|ey/g,'ei').replace(/[äéèê]/g,'e').replace(/c(?![hk])/g,'k').replace(/ph|v/g,'f').replace(/th|dt/g,'t').replace(/tz/g,'z').replace(/ck/g,'k').replace(/ie/g,'i').replace(/y/g,'ü')
     .replace(/([aeiouöü])h(?![aeiouöü])/g,'$1').replace(/d$/,'t').replace(/b$/,'p').replace(/g$/,'k').replace(/(.)\1+/g,'$1');
 }
 const STEM=/^(ein|kein|mein|dein|sein|ihr|unser|dies|jed)(e|en|em|er|es)?$/;
@@ -59,7 +59,7 @@ function near(t:string,w:string):boolean{
 }
 /* A second try on one word is short and hard to recognise, so it is judged more gently,
    unless the very same wrong word is heard again. */
-function again(t:string,w:string,q?:Mark):boolean{return rules.lenient&&!!q&&q.s!=='ok'&&t!==q.h&&(w.length<=3||sim(t,w)>=.7)}
+function again(t:string,w:string,q?:Mark):boolean{return rules.lenient&&!!q&&q.s!=='ok'&&t!==q.h&&(w.length<=3||sim(t,w)>=.6)}
 /* "eins" only stands in for ein/eine/... when a digit 1 was heard; these do differ from each other. */
 export function eq(a:string,b:string):boolean{
   if(a===b||(rules.lenient&&(rules.pairs.has(a+'|'+b)||phon(a)===phon(b))))return true;

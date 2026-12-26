@@ -127,6 +127,7 @@ button.w:hover { background: var(--soft); }
 s { color: var(--bad); text-decoration-thickness: 2px; }
 .mic { display: grid; place-items: center; width: 64px; height: 64px; flex: none; border-radius: 50%; background: var(--sun); color: var(--on); }
 .mic.on { animation: pulse 1.6s infinite; }
+.mic.busy { background: var(--line); color: var(--ink); }
 @keyframes pulse { from { box-shadow: 0 0 0 0 #ffd60a88; } to { box-shadow: 0 0 0 16px #ffd60a00; } }
 .result { display: grid; grid-template-columns: 270px 1fr; gap: 40px; margin-top: 44px; padding-top: 32px; border-top: 2px solid var(--ink); }
 .score { display: grid; gap: 18px; align-content: start; }
@@ -292,7 +293,7 @@ td a:hover { text-decoration: underline; }
   .settings header { padding-inline-start: 20px; } .settings section { padding: 24px 20px; } .settings section:last-child { padding-bottom: 48px; }
   .tools .btn { padding-inline: 14px; min-height: 42px; }
   .score { grid-template-columns: 1fr 1fr; } .score p { grid-column: 1 / -1; } .score b { font-size: 42px; }
-  .dock { flex-wrap: wrap; gap: 10px 14px; } .dock .btn { width: 100%; } .dock p { font-size: 17px; } .mic { width: 58px; height: 58px; }
+  .dock { flex-wrap: wrap; gap: 10px 14px; } .dock .row { width: 100%; flex-wrap: nowrap; } .dock .btn { flex: 1; padding-inline: 10px; } .dock p { font-size: 17px; } .mic { width: 58px; height: 58px; }
   .words li { flex-wrap: wrap; } .words li > div { flex: 1 1 50%; } .words .btn { margin-inline-start: 58px; min-height: 40px; }
   .words li > .round:last-child { margin-inline-start: auto; }
 }
