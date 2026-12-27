@@ -111,7 +111,7 @@ export default function Settings({ ref }: { ref: Ref<HTMLDialogElement> }) {
 
         <section>
           <h3>بياناتي</h3>
-          <p>يبقى تقدّمك في هذا المتصفح فقط. عندما تقرأ، يرسل Chrome صوتك إلى Google لتحويله إلى نص، أما Laut فلا يحفظه.</p>
+          <p>يبقى تقدّمك في هذا المتصفح فقط. عندما تقرأ، يرسل المتصفح صوتك إلى Google أو Apple لتحويله إلى نص، أما Laut فلا يحفظه.</p>
           {sure ? (
             <div className="sure" role="alert">
               <b>هل تريد حذف كل شيء؟</b>

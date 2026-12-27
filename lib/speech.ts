@@ -1,5 +1,6 @@
 "use client";
 /* The voice that reads German aloud: the browser's own, free. */
+import { useSyncExternalStore } from "react";
 import { getData } from "./store";
 
 const POOR = /eddy|flo|grandma|grandpa|reed|rocko|sandy|shelley/i;
@@ -19,40 +20,61 @@ export function onVoices(f: () => void) {
 }
 
 let turn = 0;
+let halt: (() => void) | null = null; // ends the word being said now
 let current: SpeechSynthesisUtterance | null = null; // Chrome drops one that nothing points to, and its end is never told
 export function hush() {
   turn++;
   const s = synth();
-  if (s?.speaking || s?.pending) s.cancel();
+  if (halt || s?.speaking || s?.pending) s?.cancel();
+  halt?.();
 }
-/* Safari only talks later if it was first asked to during a click. */
+/* Called during a tap: iPhones and Safari only talk later if they were first asked to in one. */
 export function prime() {
   const s = synth();
-  if (!s || !/^((?!chrome|android|crios).)*safari/i.test(navigator.userAgent)) return;
-  const u = new SpeechSynthesisUtterance(" ");
+  if (!s || !APPLE.test(navigator.userAgent)) return;
+  const u = (current = new SpeechSynthesisUtterance(" "));
   u.volume = 0;
   s.speak(u);
 }
-/* One try with one voice: false when it never started. */
-const say = (s: SpeechSynthesis, text: string, v: SpeechSynthesisVoice | undefined, rate: number) =>
-  new Promise<boolean>((ok) => {
+// Every browser on an iPhone is Safari inside; iPads call themselves Macs.
+const APPLE = /iphone|ipad|^((?!chrome|android).)*safari/i;
+/* The voice to use, and another one on the device if it stays silent. */
+function pick() {
+  const list = voices(), v = list.find((x) => x.name === getData().settings.voice) || list[0];
+  return [v, list.find((x) => x.localService && x !== v)];
+}
+
+/* True once this device was asked to speak German and never did. */
+let mute = false;
+const subs = new Set<() => void>();
+function setMute(m: boolean) {
+  if (m === mute) return;
+  mute = m;
+  subs.forEach((f) => f());
+}
+export const useMute = () => useSyncExternalStore((f) => { subs.add(f); return () => { subs.delete(f); }; }, () => mute, () => false);
+
+/* One try with one voice: "late" when it did not start in time, "failed" when the device refused. */
+const say = (s: SpeechSynthesis, text: string, v: SpeechSynthesisVoice | undefined, rate: number, patience: number) =>
+  new Promise<"said" | "late" | "failed">((ok) => {
     const u = (current = new SpeechSynthesisUtterance(text));
-    let began = false, t = setTimeout(() => done(), 1800);
-    const done = () => {
+    let began = false, t = setTimeout(() => done("late"), patience);
+    const done = (r: "said" | "late" | "failed") => {
       clearTimeout(t);
-      u.onstart = u.onend = u.onerror = null;
-      ok(began);
+      u.onstart = u.onend = u.onerror = halt = null;
+      ok(began ? "said" : r);
     };
+    halt = () => done("late");
     u.lang = "de-DE";
     if (v) u.voice = v;
     u.rate = rate;
     u.onstart = () => {
       began = true;
       clearTimeout(t);
-      t = setTimeout(done, 2000 + (text.length * 130) / rate); // some browsers forget to say they finished
+      t = setTimeout(() => done("said"), 2000 + (text.length * 130) / rate); // some browsers forget to say they finished
     };
-    u.onend = () => { began = true; done(); };
-    u.onerror = done;
+    u.onend = () => { began = true; done("said"); };
+    u.onerror = () => done("failed");
     s.resume(); // a voice left paused would stay silent
     s.speak(u);
   });
@@ -62,17 +84,25 @@ export async function speak(parts: string | string[], rate?: number, onPart?: (i
   hush();
   const my = turn;
   if (!s) return false;
-  const list = voices(), { voice, slow } = getData().settings;
-  const v = list.find((x) => x.name === voice) || list[0], spare = list.find((x) => x.localService && x !== v);
+  const [v, spare] = pick();
   for (const [i, part] of [parts].flat().entries()) {
     if (my !== turn) return false;
     onPart?.(i);
-    const r = rate ?? (slow ? 0.7 : 0.95);
-    if (!(await say(s, part, v, r)) && my === turn) {
+    const r = rate ?? (getData().settings.slow ? 0.7 : 0.95);
+    // Phones may put the voice to sleep: it can then refuse once, or start only after seconds. So ask again, and wait
+    // longer when there is no other voice; not on every word, though, once the device has proved silent.
+    const end = Date.now() + (mute ? 1500 : 7000);
+    let did = await say(s, part, v, r, spare ? 1800 : end - Date.now());
+    for (let n = 1; did !== "said" && my === turn && n < 4 && Date.now() < end - 300; n++) {
       s.cancel();
-      if (spare) await say(s, part, spare, r);
+      await new Promise((ok) => setTimeout(ok, 150 * n));
+      if (my !== turn) return false;
+      did = await say(s, part, n % 2 ? spare || v : v, r, end - Date.now());
     }
+    if (my !== turn) return false;
+    if (did !== "said") s.cancel();
+    setMute(did !== "said");
   }
-  if (my === turn) current = null;
-  return my === turn;
+  current = null;
+  return true;
 }

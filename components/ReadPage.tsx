@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { count, WORD } from "@/lib/ar";
 import { canListen, drill, Reader, type Say } from "@/lib/reader";
-import { hush, speak } from "@/lib/speech";
+import { hush, speak, useMute } from "@/lib/speech";
 import { update, useData, useReady } from "@/lib/store";
 import { TEXTS, TOPICS, type Text } from "@/lib/texts";
 import { nextText } from "./ui";
@@ -24,6 +24,7 @@ export default function ReadPage() {
   return <Read key={text.id} first={text} />;
 }
 
+const IPHONE = <>على iPhone: <b>افتح Laut في Safari</b>، واسمح بالميكروفون، وفعّل الإملاء: الإعدادات ← عام ← لوحة المفاتيح.</>;
 const TELL: Record<Exclude<Say["k"], "fix">, React.ReactNode> = {
   idle: "اضغط على الميكروفون وابدأ. اضغط على أي كلمة لتسمعها.",
   opening: "لحظة، أفتح الميكروفون…",
@@ -40,7 +41,7 @@ const TELL: Record<Exclude<Say["k"], "fix">, React.ReactNode> = {
   unsupported: <>هذا المتصفح لا يدعم الاستماع. <b>افتح Laut في Google Chrome.</b></>,
   blocked: <>الميكروفون محظور. <b>اسمح به</b> من شريط العنوان، أو افتح Laut في Google Chrome.</>,
   nomic: "لم أجد الميكروفون. تأكد من أنه موصول.",
-  network: "خدمة الصوت لا تستجيب. تحقق من الإنترنت، أو افتح Laut في Google Chrome.",
+  network: "خدمة الصوت لا تستجيب. تحقق من الإنترنت.",
 };
 
 function Read({ first }: { first: Text }) {
@@ -87,7 +88,10 @@ function Read({ first }: { first: Text }) {
   const go = (t: Text) => { hush(); router.push(`/lesen/?t=${t.id}`); };
   const again = () => { reader.reset(); setLine(-1); scrollTo({ top: 0, behavior: "smooth" }); };
   const hard = () => { setText(reader.hardLines()); scrollTo({ top: 0, behavior: "smooth" }); };
-  const s = v.say, able = canListen();
+  const s = v.say, able = canListen(), mute = useMute();
+  // Chrome on an iPhone cannot listen; Safari can, once dictation is on.
+  const ios = typeof navigator !== "undefined" && (/iphone|ipad|ipod/i.test(navigator.userAgent) || (/macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1));
+  const tell = (k: keyof typeof TELL) => (ios && (k === "service" || k === "unsupported" || k === "blocked") ? IPHONE : TELL[k]);
 
   return (
     <main className={"read " + (topic?.group || "own")}>
@@ -173,8 +177,9 @@ function Read({ first }: { first: Text }) {
               {!s.turn ? "استمع: " : s.final ? "الصحيح، ثم أكمل: " : s.quiet ? "لم أسمعك. أعد: " : "دورك الآن، أعد: "}
               <span lang="de"><b>{s.right}</b>{s.rest}</span>
             </>
-          ) : v.closing ? "لحظة…" : s.k === "idle" && !able ? TELL.unsupported : TELL[s.k]}
+          ) : v.closing ? "لحظة…" : tell(s.k === "idle" && !able ? "unsupported" : s.k)}
         </p>
+        {mute && <p className="novoice">هذا الجهاز لا ينطق الكلمات الآن. أغلق المتصفح تمامًا ثم افتحه من جديد. إذا بقي صامتًا، ثبّت الصوت الألماني من إعدادات الجهاز: «تحويل النص إلى كلام».</p>}
         {v.on && v.waiting >= 0 && (
           <div className="row">
             <button className="btn line" onClick={() => reader.accept()}>قلتها صحيحة</button>

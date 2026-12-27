@@ -10,9 +10,9 @@ import { doneIn, GROUPS, Logo, nextText, TopicIcon } from "./ui";
 
 const FACTS = ["1000 نص لمستوى A1", "40 موضوعًا", "ترجمة عربية لكل جملة", "مجاني وبدون حساب"];
 const BEFORE = [
-  { Icon: Globe, head: "افتحه في Google Chrome", text: "يعمل الميكروفون فيه على الحاسوب وعلى Android." },
+  { Icon: Globe, head: "اختر المتصفح المناسب", text: "Google Chrome على الحاسوب وعلى Android، وSafari على iPhone." },
   { Icon: Mic, head: "اسمح بالميكروفون", text: "يسألك المتصفح عند أول قراءة. اقرأ في مكان هادئ." },
-  { Icon: ShieldCheck, head: "صوتك لا يُحفظ", text: "يرسله Chrome إلى خدمة Google لتحويله إلى نص، ولا يحتفظ Laut بأي تسجيل." },
+  { Icon: ShieldCheck, head: "صوتك لا يُحفظ", text: "يرسله المتصفح إلى Google أو Apple لتحويله إلى نص، ولا يحتفظ Laut بأي تسجيل." },
   { Icon: Save, head: "تقدّمك يبقى عندك", text: "يُحفظ في متصفحك فقط، على هذا الجهاز." },
 ];
 

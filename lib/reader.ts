@@ -371,7 +371,9 @@ export class Reader {
     this.show({ marks: this.S, at: this.pos, say });
     const closed = new Promise<void>((ok) => { old.onend = () => ok(); setTimeout(ok, 600); });
     try { old.abort(); } catch { /* already closed */ }
-    await Promise.all([speak(text, 0.8), closed]);
+    // On Android one app both listens and talks, so it must be done with the first before the second.
+    if (ANDROID) await closed.then(() => new Promise((ok) => setTimeout(ok, 150)));
+    if (this.rec === old) await Promise.all([speak(text, 0.8), closed]);
     await new Promise((ok) => setTimeout(ok, 120));
     if (this.rec !== old) return;
     this.paused += Date.now() - began;
