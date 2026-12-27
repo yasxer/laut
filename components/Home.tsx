@@ -120,7 +120,7 @@ export default function Home() {
             <h2>{begun ? "نصك التالي جاهز" : "اقرأ نصك الأول الآن"}</h2>
             <Link className="btn big" href={go}>{begun ? "أكمل القراءة" : "ابدأ القراءة"} <ArrowRight size={20} aria-hidden /></Link>
           </div>
-          <div className="by"><Logo /><p lang="en" dir="ltr">Dev by <b>Yasser</b></p></div>
+          <div className="by"><Logo /><p lang="en" dir="ltr">Dev by <b>Yasser</b><a href="tel:+213562451840">0562 45 18 40</a></p></div>
         </div>
       </footer>
     </>

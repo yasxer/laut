@@ -118,6 +118,8 @@ button:disabled { opacity: .35; cursor: default; }
 .last h2 { font-size: clamp(30px, 4.6vw, 52px); font-weight: 800; }
 .by { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: clamp(32px, 5vw, 56px); padding-top: 20px; border-top: 2px solid var(--on); font-size: 19px; }
 .by b { font: 800 22px/1.3 var(--head); }
+.by a { display: block; width: fit-content; padding: 6px 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.by a:hover { text-decoration: underline; text-underline-offset: 4px; }
 
 /* Words, on the home picture and in the reader */
 .w { position: relative; display: inline; font: inherit; line-height: 1.2; padding: 1px 3px; margin: 0 -3px; border-radius: 7px; color: inherit; transition: color .15s; }
