@@ -1,7 +1,7 @@
 "use client";
 /* The voice that reads German aloud: the browser's own, free. */
 import { useSyncExternalStore } from "react";
-import { getData } from "./store";
+import { getData } from "./store.ts";
 
 const POOR = /eddy|flo|grandma|grandpa|reed|rocko|sandy|shelley/i;
 const synth = () => (typeof window === "undefined" ? undefined : window.speechSynthesis);
@@ -58,32 +58,35 @@ export const useMute = () => useSyncExternalStore((f) => { subs.add(f); return (
 const say = (s: SpeechSynthesis, text: string, v: SpeechSynthesisVoice | undefined, rate: number, patience: number) =>
   new Promise<"said" | "late" | "failed">((ok) => {
     const u = (current = new SpeechSynthesisUtterance(text));
-    let began = false, t = setTimeout(() => done("late"), patience);
+    let t = setTimeout(() => done("late"), patience);
     const done = (r: "said" | "late" | "failed") => {
       clearTimeout(t);
       u.onstart = u.onend = u.onerror = halt = null;
-      ok(began ? "said" : r);
+      ok(r);
     };
     halt = () => done("late");
     u.lang = "de-DE";
     if (v) u.voice = v;
     u.rate = rate;
     u.onstart = () => {
-      began = true;
       clearTimeout(t);
-      t = setTimeout(() => done("said"), 2000 + (text.length * 130) / rate); // some browsers forget to say they finished
+      t = setTimeout(() => done("late"), 2500 + (text.length * 150) / rate); // some browsers forget to say they finished
     };
-    u.onend = () => { began = true; done("said"); };
+    u.onend = () => done("said");
     u.onerror = () => done("failed");
-    s.resume(); // a voice left paused would stay silent
-    s.speak(u);
+    try {
+      if (s.paused) s.resume();
+      s.speak(u);
+    } catch {
+      done("failed");
+    }
   });
 /* Says the parts one after the other; resolves when done or when something else starts talking. */
 export async function speak(parts: string | string[], rate?: number, onPart?: (i: number) => void): Promise<boolean> {
   const s = synth();
   hush();
   const my = turn;
-  if (!s) return false;
+  if (!s) { setMute(true); return false; }
   const [v, spare] = pick();
   for (const [i, part] of [parts].flat().entries()) {
     if (my !== turn) return false;
@@ -100,8 +103,12 @@ export async function speak(parts: string | string[], rate?: number, onPart?: (i
       did = await say(s, part, n % 2 ? spare || v : v, r, end - Date.now());
     }
     if (my !== turn) return false;
-    if (did !== "said") s.cancel();
     setMute(did !== "said");
+    if (did !== "said") {
+      s.cancel();
+      current = null;
+      return false;
+    }
   }
   current = null;
   return true;

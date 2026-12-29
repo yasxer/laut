@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { count, WORD } from "@/lib/ar";
-import { canListen, drill, Reader, type Say } from "@/lib/reader";
+import { canListen, drill, isIOS, Reader, type Say } from "@/lib/reader";
 import { hush, speak, useMute } from "@/lib/speech";
 import { update, useData, useReady } from "@/lib/store";
 import { TEXTS, TOPICS, type Text } from "@/lib/texts";
@@ -89,8 +89,7 @@ function Read({ first }: { first: Text }) {
   const again = () => { reader.reset(); setLine(-1); scrollTo({ top: 0, behavior: "smooth" }); };
   const hard = () => { setText(reader.hardLines()); scrollTo({ top: 0, behavior: "smooth" }); };
   const s = v.say, able = canListen(), mute = useMute();
-  // Chrome on an iPhone cannot listen; Safari can, once dictation is on.
-  const ios = typeof navigator !== "undefined" && (/iphone|ipad|ipod/i.test(navigator.userAgent) || (/macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1));
+  const ios = isIOS();
   const tell = (k: keyof typeof TELL) => (ios && (k === "service" || k === "unsupported" || k === "blocked") ? IPHONE : TELL[k]);
 
   return (

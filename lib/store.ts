@@ -1,7 +1,7 @@
 "use client";
 /* Everything the reader does stays in this browser (localStorage). No account, no server. */
 import { useSyncExternalStore } from "react";
-import { norm, rules } from "./core";
+import { norm, rules } from "./core.ts";
 import type { Line, Text } from "./texts";
 
 export type Run = { id: string; title: string; at: number; acc: number; wpm: number; words: number };
